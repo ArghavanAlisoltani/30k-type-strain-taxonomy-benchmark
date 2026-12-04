@@ -21,57 +21,34 @@ The script reports accession and rank-label differences without writing files. A
 
 ## 2. FastANI in blocks
 
-`--genomes` accepts an absolute directory of `.fna`, `.fa`, `.fasta` (optionally `.gz`) files or an absolute text file containing one absolute genome FASTA path per line.
+`fastani_run` accepts a genome directory, the FastANI executable, and an output directory. It enumerates `.fna`, `.fa`, `.fasta` and their gzipped forms and writes genome lists for `--ql` and `--rl`.
 
 ```bash
-# Plan only: show blocks, pairs, and CPU request without computing anything.
-python /absolute/path/to/repo/scripts/fastani/fastani_blockwise.py \
-  --genomes /absolute/path/to/query_genomes.txt \
-  --out /absolute/path/to/new_fastani_run \
-  --batch-size 500 --threads 16 --jobs 2
-
-# Run FastANI on all unordered pairs in one genome set.
-python /absolute/path/to/repo/scripts/fastani/fastani_blockwise.py \
-  --genomes /absolute/path/to/query_genomes.txt \
-  --out /absolute/path/to/new_fastani_run \
-  --batch-size 500 --threads 16 --jobs 2 --execute
+BATCH_SIZE=500 THREADS=16 FRAGLEN=3000 MINFRACTION=0.2 \
+  bash /absolute/path/to/repo/scripts/fastani/fastani_run \
+  /absolute/path/to/genomes \
+  /absolute/path/to/fastANI \
+  /absolute/path/to/fastani_results
 ```
 
-Use `--references /absolute/path/to/reference_genomes.txt` for a **query × reference** comparison instead. `--jobs` controls concurrent FastANI processes; `--threads` controls threads per process. Reserve at least `jobs × threads` CPU cores and enough memory.
+Blocks run sequentially, with 16 FastANI threads per block. Set `EXTENDED_GLOB=1` to search subdirectories. The script compares block i against block j for j >= i, removes self hits and mirrored duplicates, and keeps the first observed result per pair. Query and reference identifiers remain associated with their original directional fragment counts.
 
-Defaults: `--frag-len 3000`, `--min-fraction 0.2`. The runner uses FastANI's `--ql`/`--rl` options internally. Completed blocks have `.done` markers; failed jobs are never marked complete. Output files:
-
-- `run_config.json` — input-list hashes and parameters
-- `lists/*.txt`, `blocks/*.tsv`, `blocks/*.done`, `logs/*.log` — resumable jobs
-- `fastani_pairs.tsv` — **no header**; query, reference, ANI %, matched fragments, total query fragments
-- `fastani_summary.json` — possible pairs, numeric pairs, pairs without numeric output
-
-Genome path identifiers are preserved. For diagonal blocks, the script retains the lexicographically ordered query–reference direction when both directions are available. Fragment counts are **directional** and are never associated with reversed identifiers. Query-direction alignment fraction is `matched_fragments / total_query_fragments`. An absent FastANI result is not ANI=0.
-
-For a query set of independent non-type genomes, use separate, biologically relevant type/reference groups. The list mode is a Cartesian product, not an exact arbitrary-pair selector.
-
-To merge completed blocks without rerunning FastANI:
-
-```bash
-python /absolute/path/to/repo/scripts/fastani/fastani_blockwise.py \
-  --genomes /absolute/path/to/query_genomes.txt \
-  --out /absolute/path/to/new_fastani_run \
-  --batch-size 500 --threads 16 --jobs 2 --merge-only
-```
+Outputs: `lists/`, `blocks/`, `logs/`, and `fastani_all_pairs.tsv` (header: `genome_a`, `genome_b`, `ani`, `fragments_mapped`, `total_fragments`). Genome_a is the query. Alignment fraction is `fragments_mapped / total_fragments`. An empty result after successful execution indicates no reported comparison. A nonzero exit stops execution. Resume only with unchanged inputs and parameters; use a new output directory for a changed run.
 
 ## 3. Mash triangular matrix to pairs
 
-Use only for **`mash triangle`** lower-triangular relaxed-PHYLIP output. The first line declares the number of genomes, followed by rows containing a genome ID and its distances to earlier genomes. Genome IDs must contain no whitespace.
+For lower-triangular relaxed-PHYLIP output (without `-E`):
 
 ```bash
-python /absolute/path/to/repo/scripts/mash/mash_triangle_to_pairs.py \
-  /absolute/path/to/mash_triangle.txt \
-  /absolute/path/to/mash_pairs.tsv
+mash triangle -p 16 /absolute/path/to/genomes.msh > /absolute/path/to/mash_triangle.txt
+bash /absolute/path/to/repo/scripts/mash/matrix2list.awk /absolute/path/to/mash_triangle.txt
 ```
 
-Output is **no header**, three tab-separated columns: `genome_a`, `genome_b`, `Mash_distance`. The converter validates count, row widths, IDs, and distances before creating the output. The standard five-column `mash dist` output is already an edge list and does **not** require conversion.
+The first line must contain the genome count, followed by rows containing an ID and distances to preceding genomes. IDs must not contain whitespace. Output: `mash_triangle.txt.pairs`, three tab-separated columns (genome1, genome2, distance), no header.
 
-For the Mash sketching/distance and FastAAI building/query commands, see `docs/30K_FastANI_Mash_FastAAI_Commands.md`.
+For `mash triangle -E` or `mash dist` edge-list output, do not run `matrix2list.awk`. Retain columns 1–3 for the downstream distance table after selecting the intended pairs.
+
+See [`30K_FastANI_Mash_FastAAI_Commands.md`](30K_FastANI_Mash_FastAAI_Commands.md) for the method commands.
 
 ## 4. Tests
 
@@ -79,4 +56,4 @@ For the Mash sketching/distance and FastAAI building/query commands, see `docs/3
 python -m unittest discover -s /absolute/path/to/repo/tests -p 'test_score_generation.py' -v
 ```
 
-Unit tests cover parsing, directionality, incomplete jobs, and accession filtering.
+Tests cover shell syntax, triangular matrix conversion, pair orientation and accession filtering.

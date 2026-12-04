@@ -65,7 +65,7 @@ bash scripts/16s_rRNA/run_vsearch.sh allpairs /absolute/path/to/full_length_16s.
 
 ## 5. Genome-wide scores and statistical analysis
 
-Generate FastANI v1.33, Mash v2.3 (`k=21`, sketch size 1000), and FastAAI v0.1.17 scores using [`30K_FastANI_Mash_FastAAI_Commands.md`](30K_FastANI_Mash_FastAAI_Commands.md). For FastANI blocks, Mash matrix conversion, and dictionary input checks, see [`score_generation.md`](score_generation.md). Stage scores and taxonomy according to [`statistical_analysis/README.md`](../scripts/statistical_analysis/README.md).
+Generate FastANI v1.33, Mash v2.3 (`k=21`, sketch size 1000), and FastAAI v0.1.17 scores using [`30K_FastANI_Mash_FastAAI_Commands.md`](30K_FastANI_Mash_FastAAI_Commands.md). Use `scripts/fastani/fastani_run` for blockwise FastANI and `scripts/mash/matrix2list.awk` for Mash triangular matrix conversion. See [`score_generation.md`](score_generation.md) for usage. Stage scores and taxonomy according to [`statistical_analysis/README.md`](../scripts/statistical_analysis/README.md).
 
 Check expected counts: 30,495 accessions, 16,402 same-species pairs, and 1,754,127 same-genus/different-species pairs.
 

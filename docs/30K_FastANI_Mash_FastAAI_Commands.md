@@ -78,23 +78,17 @@ query_fasta    reference_fasta    ANI_percent    matched_fragments    total_quer
 
 Compute **query-direction alignment fraction** as `matched_fragments / total_query_fragments`. Preserve all five source columns for **both SS and SGDS**. Missing FastANI output for an intended pair must be tracked as non-recovery, never filled with zero or ANI=0. FastANI can be direction-dependent, so record how A→B, B→A and duplicate records were handled.
 
-### Optional bounded GNU Parallel execution over query batches
-
-First create nonoverlapping query lists, each containing absolute FASTA paths, in `/absolute/path/to/30k/work/lists/query_batches/`. Use the **same frozen reference list** for all batches. This evaluates the defined query batches against those references. It is **not** a runner for arbitrary selected pairs.
+### Blockwise FastANI
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-WORK=/absolute/path/to/30k/work
-mkdir -p "$WORK/results/fastani_batches"
-
-find "$WORK/lists/query_batches" -maxdepth 1 -type f -name 'queries_*.txt' -print0 \
-  | sort -z \
-  | parallel -0 --jobs 4 --halt soon,fail=1 \
-      'fastANI --ql {} --rl /absolute/path/to/30k/work/lists/reference_genomes.txt -t 4 -o /absolute/path/to/30k/work/results/fastani_batches/{/.}.tsv'
+BATCH_SIZE=500 THREADS=16 FRAGLEN=3000 MINFRACTION=0.2 \
+  bash /absolute/path/to/repo/scripts/fastani/fastani_run \
+  /absolute/path/to/30k/genomes \
+  /absolute/path/to/fastANI \
+  /absolute/path/to/30k/work/results/fastani_run
 ```
 
-Four simultaneous jobs × four FastANI threads each can require approximately 16 CPU cores, plus memory for each process. Do not launch millions of individual single-pair processes as a default production strategy. Validate the number of expected query–reference records, including non-recovered pairs, before merging results.
+Each block uses `--ql` and `--rl` with 16 threads. Block comparisons run sequentially. The merged `fastani_all_pairs.tsv` has a header and five columns, with one observed direction per pair. See [`score_generation.md`](score_generation.md) for input and output details.
 
 ## 3. Mash v2.3
 
@@ -110,6 +104,26 @@ mash sketch \
 This creates `pilot10_mash.msh` with one **whole-genome** sketch per FASTA file. For multi-contig assemblies, **do not add `-i`**: `-i` sketches each sequence/contig separately, which changes the unit of analysis. The manuscript reports `k=21`, sketch size `1000`.
 
 ### Calculate pairwise sketch distances
+
+For triangular matrix output and conversion:
+
+```bash
+mash triangle -p 16 /absolute/path/to/30k/work/results/pilot10_mash.msh \
+  > /absolute/path/to/30k/work/results/mash_triangle.txt
+bash /absolute/path/to/repo/scripts/mash/matrix2list.awk \
+  /absolute/path/to/30k/work/results/mash_triangle.txt
+```
+
+For direct edge-list output instead:
+
+```bash
+mash triangle -p 16 -E /absolute/path/to/30k/work/results/pilot10_mash.msh \
+  > /absolute/path/to/30k/work/results/mash_pairs.tsv
+```
+
+`-E` writes five columns (genome1, genome2, distance, p-value, shared hashes). Use the first three columns for the distance table. Do not run `matrix2list.awk` on this output.
+
+For query-versus-reference comparisons, use `mash dist`:
 
 ```bash
 mash dist -p 16 \

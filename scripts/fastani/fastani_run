@@ -1,0 +1,165 @@
+#!/bin/bash
+set -euo pipefail
+
+# Blockwise FastANI using list mode (--ql / --rl)
+#
+# Usage:
+#   bash /absolute/path/to/fastani_run /absolute/path/to/genomes /absolute/path/to/fastANI /absolute/path/to/outdir
+#
+# Example:
+#   bash /absolute/path/to/fastani_run /absolute/path/to/genomes /absolute/path/to/FastANI/fastANI /absolute/path/to/fastani_results
+#
+# Notes:
+# - Input FASTA extensions recognized: .fna .fa .fasta .fna.gz .fa.gz .fasta.gz
+# - Only upper-triangle block comparisons are run: block_i vs block_j for j >= i
+# - For diagonal blocks (i == j), self hits and mirrored duplicates are removed afterward
+# - Output columns from FastANI are preserved; deduplicated merged table is written at the end
+# - Resume only with the same genome set, parameters and output directory.
+# - Start with a fresh output directory if any inputs or parameters change.
+
+GENOME_DIR="${1:-genomes}"
+FASTANI_BIN="${2:-fastANI}"
+OUTDIR="${3:-fastani_run}"
+
+# Tune these
+BATCH_SIZE="${BATCH_SIZE:-500}"     # genomes per block
+THREADS="${THREADS:-16}"            # threads per FastANI run
+FRAGLEN="${FRAGLEN:-3000}"          # adjust if genomes are fragmented
+MINFRACTION="${MINFRACTION:-0.2}"   # optional; set lower if many expected distant/fragmented matches
+EXTENDED_GLOB="${EXTENDED_GLOB:-0}" # set to 1 to recurse into subdirectories
+
+mkdir -p "$OUTDIR"/{lists,blocks,logs,tmp}
+
+# 1) Enumerate genome files
+if [[ "$EXTENDED_GLOB" == "1" ]]; then
+  mapfile -t GENOMES < <(
+    find "$GENOME_DIR" -type f \( \
+      -name "*.fna" -o -name "*.fa" -o -name "*.fasta" -o \
+      -name "*.fna.gz" -o -name "*.fa.gz" -o -name "*.fasta.gz" \
+    \) | sort
+  )
+else
+  mapfile -t GENOMES < <(
+    find "$GENOME_DIR" -maxdepth 1 -type f \( \
+      -name "*.fna" -o -name "*.fa" -o -name "*.fasta" -o \
+      -name "*.fna.gz" -o -name "*.fa.gz" -o -name "*.fasta.gz" \
+    \) | sort
+  )
+fi
+
+N="${#GENOMES[@]}"
+
+if [[ "$N" -lt 2 ]]; then
+  echo "Need at least 2 genome FASTA files in: $GENOME_DIR" >&2
+  exit 1
+fi
+
+printf "%s\n" "${GENOMES[@]}" > "$OUTDIR/lists/all_genomes.txt"
+
+TOTAL_BLOCKS=$(( (N + BATCH_SIZE - 1) / BATCH_SIZE ))
+
+echo "Found genomes: $N"
+echo "Batch size: $BATCH_SIZE"
+echo "Total blocks: $TOTAL_BLOCKS"
+
+# 2) Write block list files
+for ((b=0; b<TOTAL_BLOCKS; b++)); do
+  start=$(( b * BATCH_SIZE ))
+  end=$(( start + BATCH_SIZE ))
+  if (( end > N )); then
+    end=$N
+  fi
+
+  block_file="$OUTDIR/lists/block_${b}.txt"
+  : > "$block_file"
+  for ((i=start; i<end; i++)); do
+    printf "%s\n" "${GENOMES[$i]}" >> "$block_file"
+  done
+done
+
+# 3) Run upper-triangle block comparisons in list mode
+#    block_i vs block_j where j >= i
+for ((i=0; i<TOTAL_BLOCKS; i++)); do
+  ql="$OUTDIR/lists/block_${i}.txt"
+
+  for ((j=i; j<TOTAL_BLOCKS; j++)); do
+    rl="$OUTDIR/lists/block_${j}.txt"
+
+    block_tag="block_${i}__block_${j}"
+    raw_out="$OUTDIR/blocks/${block_tag}.raw.tsv"
+    clean_out="$OUTDIR/blocks/${block_tag}.clean.tsv"
+    log_out="$OUTDIR/logs/${block_tag}.log"
+
+    if [[ -s "$clean_out" ]]; then
+      echo "Skipping completed block: $block_tag"
+      continue
+    fi
+
+    echo "Running $block_tag"
+
+    # FastANI list mode
+    # --ql / --rl are official options for list files, one genome path per line
+    # See fastANI help / manpage / README.
+    "$FASTANI_BIN" \
+      --ql "$ql" \
+      --rl "$rl" \
+      -t "$THREADS" \
+      --fragLen "$FRAGLEN" \
+      --minFraction "$MINFRACTION" \
+      -o "$raw_out" \
+      >"$log_out" 2>&1
+    # A nonzero FastANI exit stops the run via set -e; inspect the block log.
+
+    # If FastANI produces no output for a block, create an empty clean file and continue.
+    # Empty output is expected when no pairs pass thresholds.
+    if [[ ! -s "$raw_out" ]]; then
+      : > "$clean_out"
+      continue
+    fi
+
+    # 4) Deduplicate diagonal blocks:
+    #    - remove self comparisons
+    #    - keep only one orientation per pair
+    #
+    # FastANI output columns are:
+    #   query  reference  ANI  fragments_mapped  total_fragments
+    #
+    # Normalize only the deduplication key. Keep the actual query/reference
+    # direction and first observed ANI/fragment counts together.
+    awk -F'\t' '
+      BEGIN { OFS="\t" }
+      NF >= 5 {
+        a=$1; b=$2;
+
+        # skip self
+        if (a == b) next;
+
+        # normalize pair orientation
+        if (a < b) {
+          k = a "\t" b;
+        } else {
+          k = b "\t" a;
+        }
+
+        # keep first instance only
+        if (!(k in seen)) {
+          seen[k]=1;
+          print a, b, $3, $4, $5;
+        }
+      }
+    ' "$raw_out" > "$clean_out"
+  done
+done
+
+# 5) Merge all clean block outputs
+# In the merged header, genome_a is the query and genome_b is the reference.
+MERGED="$OUTDIR/fastani_all_pairs.tsv"
+{
+  echo -e "genome_a\tgenome_b\tani\tfragments_mapped\ttotal_fragments"
+  find "$OUTDIR/blocks" -type f -name "*.clean.tsv" | sort | while read -r f; do
+    cat "$f"
+  done
+} > "$MERGED"
+
+echo "Done."
+echo "Merged output: $MERGED"

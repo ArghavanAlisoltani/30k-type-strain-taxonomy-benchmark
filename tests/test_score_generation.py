@@ -1,10 +1,8 @@
-"""Test file parsing, directional counts, incomplete jobs, and accession filtering."""
+"""Test shell utilities, directional counts, and accession filtering."""
 from __future__ import annotations
 
 import importlib.util
-import json
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,106 +10,34 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 def module(filename: str):
-    spec = importlib.util.spec_from_file_location(filename.replace('.py', ''), ROOT / {'fastani_blockwise.py': 'scripts/fastani/fastani_blockwise.py', 'mash_triangle_to_pairs.py': 'scripts/mash/mash_triangle_to_pairs.py', 'audit_dictionary.py': 'scripts/taxonomy/audit_dictionary.py'}[filename])
+    spec = importlib.util.spec_from_file_location(filename.replace('.py', ''), ROOT / 'scripts/taxonomy/audit_dictionary.py')
     value = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(value)
     return value
 
-fa = module('fastani_blockwise.py')
-ma = module('mash_triangle_to_pairs.py')
 di = module('audit_dictionary.py')
 
 
-class FastaniTests(unittest.TestCase):
-    def test_dry_run_no_outputs(self):
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp)
-            g = base / 'GCA_000000001.1.fna'
-            g.write_text('>g\nACGT\n')
-            result = subprocess.run([sys.executable, str(ROOT / 'scripts/fastani/fastani_blockwise.py'),
-                                     '--genomes', str(g.parent), '--out', str(base / 'out')],
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('DRY RUN', result.stdout)
-            self.assertFalse((base / 'out').exists())
+class ShellTests(unittest.TestCase):
+    def test_shell_syntax(self):
+        for script in ('scripts/fastani/fastani_run', 'scripts/mash/matrix2list.awk'):
+            subprocess.run(['bash', '-n', str(ROOT / script)], check=True)
 
     def test_directional_counts_not_swapped(self):
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp)
-            for folder in ('blocks', 'logs', 'lists'):
-                (base / folder).mkdir()
-            a, b, c = '/data/A.fna', '/data/B.fna', '/data/C.fna'
-            (base / 'blocks/q0000_r0000.tsv').write_text(
-                f'{b}\t{a}\t90\t8\t12\n{a}\t{b}\t92\t7\t10\n{a}\t{a}\t100\t10\t10\n')
-            (base / 'blocks/q0000_r0001.tsv').write_text(
-                f'{a}\t{c}\t79\t6\t10\n{b}\t{c}\t85\t7\t10\n')
-            (base / 'blocks/q0001_r0001.tsv').write_text('')
-            for p in (base / 'blocks').glob('*.tsv'):
-                p.with_suffix('.done').write_text('ok\n')
-            class Args: out=base
-            summary = fa.merge(Args(), {'mode':'symmetric','query_genomes':3,'reference_genomes':3},
-                               [[a,b],[c]], [[a,b],[c]])
-            rows = (base / 'fastani_pairs.tsv').read_text().splitlines()
-            self.assertEqual(len(rows), 3)
-            self.assertIn(f'{a}\t{b}\t92\t7\t10', rows)
-            self.assertEqual(summary['excluded_mirrored_rows'], 1)
-            self.assertEqual(summary['excluded_self_rows'], 1)
-            self.assertEqual(summary['no_numeric_output'], 0)
+        script = (ROOT / 'scripts/fastani/fastani_run').read_text()
+        start = script.index("    awk -F'\\t' '") + len("    awk -F'\\t' '")
+        end = script.index("\n    ' \"$raw_out\"", start)
+        result = subprocess.run(['awk', '-F', '\t', script[start:end]],
+                                input='B\tA\t90\t8\t12\nA\tB\t92\t7\t10\nA\tA\t100\t10\t10\n',
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout, 'B\tA\t90\t8\t12\n')
 
-    def test_reject_record_outside_lists(self):
-        with self.assertRaises(ValueError):
-            fa.record('/other\t/ref\t95\t1\t2', 'test', {'/q'}, {'/ref'})
-
-    def test_reject_bad_fragments(self):
-        with self.assertRaises(ValueError):
-            fa.record('/q\t/ref\t95\t8\t2', 'test', {'/q'}, {'/ref'})
-
-    def test_deterministic_triangle_jobs(self):
-        self.assertEqual(fa.jobs_for(3, 3, True), [(0,0),(0,1),(0,2),(1,1),(1,2),(2,2)])
-        self.assertEqual(len(fa.jobs_for(3, 2, False)), 6)
-
-    def test_failed_fastani_marks_no_success(self):
-        with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp)
-            genomes = base / 'genomes'; genomes.mkdir()
-            for i in range(2):
-                (genomes / f'GCA_00000000{i+1}.1.fna').write_text('>g\nACGT\n')
-            failing = base / 'fail_fastani.sh'
-            failing.write_text('#!/usr/bin/env bash\nexit 17\n')
-            failing.chmod(0o700)
-            dest = base / 'run'
-            result = subprocess.run([sys.executable, str(ROOT / 'scripts/fastani/fastani_blockwise.py'),
-                                     '--genomes', str(genomes), '--out', str(dest),
-                                     '--fastani', str(failing), '--batch-size', '2', '--execute'],
-                                    capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse(list((dest / 'blocks').glob('*.done')))
-            self.assertTrue(list((dest / 'logs').glob('*.log')))
-
-
-class MashTests(unittest.TestCase):
     def test_lower_triangle(self):
         with tempfile.TemporaryDirectory() as temp:
-            src=Path(temp)/'in.txt'; out=Path(temp)/'out.tsv'
+            src = Path(temp) / 'matrix input.txt'
             src.write_text('3\nA\nB 0.1\nC 0.2 0.3\n')
-            s=ma.convert(src,out)
-            self.assertEqual(s, {'genomes':3,'pairs':3})
-            self.assertEqual(out.read_text().splitlines(), ['B\tA\t0.1','C\tA\t0.2','C\tB\t0.3'])
-
-    def test_invalid_triangle_no_output(self):
-        with tempfile.TemporaryDirectory() as temp:
-            src=Path(temp)/'in.txt'; out=Path(temp)/'out.tsv'
-            src.write_text('3\nA\nB 0.1\nC 0.2\n')
-            with self.assertRaises(ValueError): ma.convert(src,out)
-            self.assertFalse(out.exists())
-            self.assertFalse((Path(temp)/'out.tsv.partial').exists())
-
-    def test_reject_mash_dist_five_columns(self):
-        with tempfile.TemporaryDirectory() as temp:
-            src=Path(temp)/'in.txt';out=Path(temp)/'out.tsv'
-            src.write_text('A\tB\t0.1\t0\t99/100\n')
-            with self.assertRaises(ValueError): ma.convert(src,out)
-
+            subprocess.run(['bash', str(ROOT / 'scripts/mash/matrix2list.awk'), str(src)], check=True)
+            self.assertEqual(Path(str(src) + '.pairs').read_text(), 'B\tA\t0.1\nC\tA\t0.2\nC\tB\t0.3\n')
 
 class DictionaryTests(unittest.TestCase):
     def test_extra_accessions_not_silently_included(self):

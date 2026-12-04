@@ -18,7 +18,7 @@
 5. Extract qualifying copies and calculate recovery: `scripts/16s_rRNA/process_rnammer.py`.
 6. Align sequences and compute conservation: `scripts/16s_rRNA/conservation.py`.
 7. Calculate 16S pairwise identities: `scripts/16s_rRNA/run_vsearch.sh`.
-8. Generate FastANI, Mash and FastAAI scores: `docs/30K_FastANI_Mash_FastAAI_Commands.md`. For FastANI blocks and Mash matrix conversion, use `docs/score_generation.md`.
+8. Generate FastANI, Mash and FastAAI scores: `docs/30K_FastANI_Mash_FastAAI_Commands.md`. Use `scripts/fastani/fastani_run` for FastANI blocks and `scripts/mash/matrix2list.awk` for Mash triangular matrices when needed.
 9. Assign scores to taxonomic groups: `scripts/taxonomy/classify_pairwise_ranks.py`.
 10. Stage pairwise and GTDB inputs under `scripts/statistical_analysis/final_species_discrimination/inputs/`.
 11. Run `prepare_inputs.py`, `primary_roc_pr.py`, `gtdb_sensitivity.py`, and robustness scripts.

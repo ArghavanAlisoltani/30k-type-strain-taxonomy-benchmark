@@ -11,7 +11,7 @@ Working directory: `scripts/statistical_analysis/final_species_discrimination/`.
 
 Generate scores with [genome comparison commands](../../docs/30K_FastANI_Mash_FastAAI_Commands.md) or [score-generation utilities](../../docs/score_generation.md).
 
-For `F-ANI.dat`, `prepare_inputs.py` reads `genome1`, `genome2`, `ANI` from `positive/` and `genome1`, `genome2`, `ANI`, `matched_fragments`, `total_query_fragments` from `genus_negative/`. Select the fixed SS and SGDS pair sets before staging these files.
+For `F-ANI.dat`, `prepare_inputs.py` reads `genome1`, `genome2`, `ANI` from `positive/` and `genome1`, `genome2`, `ANI`, `matched_fragments`, `total_query_fragments` from `genus_negative/`. Remove the header from `fastani_all_pairs.tsv` when staging these files. Select the fixed SS and SGDS pair sets before staging these files.
 
 Convert `data/final_clean_taxonomy_30495_UPDATED.tsv` to a CSV with `accession`, `phylum`, `genus`, `species` columns for `inputs/raw_uploads/final_clean_taxonomy_30495.csv`.
 
