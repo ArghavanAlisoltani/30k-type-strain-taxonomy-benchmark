@@ -74,7 +74,7 @@ def main():
     if set(manifest)!=pr|rv or not all(manifest.values()):
         raise ValueError("Missing primary or reserve species mappings")
     expected=Counter(manifest[x] for x in pr)
-    if len(expected)!=a.species or set(expected.values())!={a.isolates}:
+    if len(expected)!=a.species or set(expected.values())!={a.isolates} or set(expected)!=set(audit.get("eligible_species",[])):
         raise ValueError("Primary species distribution mismatch")
     required=["accession","biosample","lineage_id","reviewer","evidence","decision","type_status"]
     nt=unique(read(a.reviewed_non_type,required+["completeness","contamination","quality_source"]),"accession")
