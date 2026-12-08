@@ -34,7 +34,7 @@ def audit(old, new, panel, inv_species, count, panel_species, target=2241, minim
     b, bc = inventory(new, inv_species, count, minimum)
     c = Counter(norm(r[panel_species]) for r in rows(panel, [panel_species]))
     report = dict(old_eligible=len(a), new_eligible=len(b), selected_species=len(c),
-                  selected_records=sum(c.values()), old_inventory_rows=len(ac),
+                  selected_records=sum(c.values()), eligible_species=sorted(b), old_inventory_rows=len(ac),
                   new_inventory_rows=len(bc), old_only=sorted(a-b), new_only=sorted(b-a),
                   eligible_not_selected=sorted(b-set(c)), selected_not_eligible=sorted(set(c)-b),
                   count_changes={k:[ac[k],bc[k]] for k in sorted(ac.keys() & bc.keys()) if ac[k]!=bc[k]},
